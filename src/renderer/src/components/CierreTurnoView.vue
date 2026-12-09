@@ -12,6 +12,7 @@ const props = defineProps<{
   operadorNombre: string
 }>()
 
+
 const emit = defineEmits<{
   (e: 'ver-ticket', venta: Venta): void
   (e: 'recargar'): void
