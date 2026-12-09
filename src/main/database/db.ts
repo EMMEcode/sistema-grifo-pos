@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { createHash } from 'crypto'
 import { app } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
@@ -105,6 +106,10 @@ export interface CierreZRow {
 
 let db: Database.Database
 
+function hashPassword(texto: string): string {
+  return createHash('sha256').update(texto).digest('hex')
+}
+
 function obtenerFechaHoyLocal(): string {
   const now = new Date()
   const y = now.getFullYear()
@@ -144,17 +149,11 @@ export function initDB(): void {
 
   const hoy = obtenerFechaHoyLocal()
 
-  // Migración limpia si la tabla usuarios previa solo usaba PIN
-  const userCols = db.prepare('PRAGMA table_info(usuarios)').all() as { name: string }[]
-  if (userCols.length > 0 && !userCols.some((c) => c.name === 'username')) {
-    db.exec('DROP TABLE usuarios;')
-  }
-
   db.exec(`
     CREATE TABLE IF NOT EXISTS usuarios (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
-      password TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
       nombre TEXT NOT NULL,
       rol TEXT NOT NULL
     );
@@ -243,19 +242,6 @@ export function initDB(): void {
     );
   `)
 
-  // Migración de columnas para bases existentes
-  const ventaCols = db.prepare('PRAGMA table_info(ventas)').all() as { name: string }[]
-  if (!ventaCols.some((c) => c.name === 'fecha_operativa')) {
-    db.exec(`ALTER TABLE ventas ADD COLUMN fecha_operativa TEXT NOT NULL DEFAULT '${hoy}';`)
-    db.exec('ALTER TABLE ventas ADD COLUMN turno_nro INTEGER NOT NULL DEFAULT 1;')
-  }
-
-  const contCols = db.prepare('PRAGMA table_info(contometros)').all() as { name: string }[]
-  if (!contCols.some((c) => c.name === 'fecha_operativa')) {
-    db.exec(`ALTER TABLE contometros ADD COLUMN fecha_operativa TEXT NOT NULL DEFAULT '${hoy}';`)
-    db.exec('ALTER TABLE contometros ADD COLUMN turno_nro INTEGER NOT NULL DEFAULT 1;')
-  }
-
   const estadoExistente = db.prepare('SELECT COUNT(*) as total FROM estado_operativo').get() as {
     total: number
   }
@@ -270,10 +256,10 @@ export function initDB(): void {
   }
   if (countUsers.total === 0) {
     const insertUser = db.prepare(
-      'INSERT INTO usuarios (username, password, nombre, rol) VALUES (?, ?, ?, ?)'
+      'INSERT INTO usuarios (username, password_hash, nombre, rol) VALUES (?, ?, ?, ?)'
     )
-    insertUser.run('admin', 'admin123', 'Administrador Turno', 'ADMIN')
-    insertUser.run('operador', 'grifo123', 'Operador Isla 1', 'GRIFERO')
+    insertUser.run('admin', hashPassword('admin123'), 'Administrador Turno', 'ADMIN')
+    insertUser.run('operador', hashPassword('grifo123'), 'Operador Isla 1', 'GRIFERO')
   }
 
   const countLados = db.prepare('SELECT COUNT(*) as total FROM lados').get() as { total: number }
@@ -297,11 +283,12 @@ export function initDB(): void {
 }
 
 export function autenticarUsuario(username: string, password: string): UsuarioRow | null {
+  const hash = hashPassword(password)
   const row = db
     .prepare(
-      'SELECT id, username, nombre, rol FROM usuarios WHERE LOWER(username) = LOWER(?) AND password = ?'
+      'SELECT id, username, nombre, rol FROM usuarios WHERE LOWER(username) = LOWER(?) AND password_hash = ?'
     )
-    .get(username.trim(), password) as UsuarioRow | undefined
+    .get(username.trim(), hash) as UsuarioRow | undefined
   return row ?? null
 }
 
@@ -322,7 +309,19 @@ export function listarLados(): LadoRow[] {
 }
 
 export function registrarVenta(venta: VentaPayload): VentaRow {
+  if (venta.monto_soles <= 0 || venta.galones <= 0) {
+    throw new Error('El monto y los galones deben ser mayores a cero.')
+  }
+
   const ejecutar = db.transaction((payload: VentaPayload): VentaRow => {
+    const comb = db
+      .prepare('SELECT stock_galones FROM combustibles WHERE id = ?')
+      .get(payload.combustible_id) as { stock_galones: number } | undefined
+
+    if (!comb || comb.stock_galones < payload.galones) {
+      throw new Error('Stock insuficiente para despachar la cantidad solicitada.')
+    }
+
     const estado = obtenerEstadoOperativo()
 
     const info = db
@@ -391,6 +390,10 @@ export function listarContometros(): ContometroRow[] {
 }
 
 export function guardarContometro(data: ContometroPayload): ContometroRow {
+  if (data.lectura_final <= data.lectura_inicial) {
+    throw new Error('La lectura final debe ser mayor que la lectura inicial.')
+  }
+
   const estado = obtenerEstadoOperativo()
   const galones = Number((data.lectura_final - data.lectura_inicial).toFixed(3))
   const info = db

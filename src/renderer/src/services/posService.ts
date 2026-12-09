@@ -20,7 +20,8 @@ const WEB_KEYS = {
   ventas: 'grifo_web_ventas',
   contometros: 'grifo_web_contometros',
   cierresTurno: 'grifo_web_cierres_turno',
-  cierresZ: 'grifo_web_cierres_z'
+  cierresZ: 'grifo_web_cierres_z',
+  colaSync: 'grifo_sync_pendientes'
 }
 
 interface CredencialLocal extends Usuario {
@@ -34,6 +35,12 @@ interface ApiDocumentoResponse {
   apellidoPaterno?: string
   apellidoMaterno?: string
 }
+
+type TareaSync =
+  | { tipo: 'venta'; venta: Venta; combustibles: Combustible[] }
+  | { tipo: 'contometro'; contometro: Contometro }
+  | { tipo: 'cierre_turno'; cierre: CierreTurno; estado: EstadoOperativo }
+  | { tipo: 'cierre_z'; cierre: CierreZ; estado: EstadoOperativo }
 
 const DEFAULT_USERS: CredencialLocal[] = [
   { id: 1, username: 'admin', password: 'admin123', nombre: 'Administrador Turno', rol: 'ADMIN' },
@@ -50,6 +57,16 @@ const DEFAULT_COMBUSTIBLES: Combustible[] = [
   { id: 2, nombre: 'Gasohol Premium', precio_galon: 17.4, stock_galones: 2800 },
   { id: 3, nombre: 'Diésel DB5 S-50', precio_galon: 16.2, stock_galones: 4200 }
 ]
+
+async function hashTexto(texto: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const buffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto))
+    return Array.from(new Uint8Array(buffer))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+  }
+  return texto
+}
 
 function obtenerFechaHoyLocal(): string {
   const now = new Date()
@@ -93,6 +110,75 @@ function saveLocal<T>(key: string, data: T): void {
   localStorage.setItem(key, JSON.stringify(data))
 }
 
+function encolarPendiente(tarea: TareaSync): void {
+  const cola = loadLocal<TareaSync[]>(WEB_KEYS.colaSync, [])
+  cola.push(tarea)
+  saveLocal(WEB_KEYS.colaSync, cola)
+}
+
+async function ejecutarTareaFirestore(tarea: TareaSync): Promise<void> {
+  if (!firestoreDb) throw new Error('Firestore no configurado')
+
+  if (tarea.tipo === 'venta') {
+    await setDoc(doc(firestoreDb, 'ventas', String(tarea.venta.id)), tarea.venta)
+    const combActualizado = tarea.combustibles.find((c) => c.id === tarea.venta.combustible_id)
+    if (combActualizado) {
+      await setDoc(doc(firestoreDb, 'combustibles', String(combActualizado.id)), combActualizado)
+    }
+    return
+  }
+
+  if (tarea.tipo === 'contometro') {
+    await setDoc(doc(firestoreDb, 'contometros', String(tarea.contometro.id)), tarea.contometro)
+    return
+  }
+
+  if (tarea.tipo === 'cierre_turno') {
+    await setDoc(doc(firestoreDb, 'cierres_turno', String(tarea.cierre.id)), tarea.cierre)
+    await setDoc(doc(firestoreDb, 'configuracion', 'estado_operativo'), tarea.estado)
+    return
+  }
+
+  await setDoc(doc(firestoreDb, 'cierres_z', String(tarea.cierre.id)), tarea.cierre)
+  await setDoc(doc(firestoreDb, 'configuracion', 'estado_operativo'), tarea.estado)
+}
+
+async function sincronizarOEncolar(tarea: TareaSync): Promise<void> {
+  if (!firestoreDb) return
+  try {
+    await ejecutarTareaFirestore(tarea)
+  } catch {
+    encolarPendiente(tarea)
+  }
+}
+
+async function procesarColaPendiente(): Promise<number> {
+  if (!firestoreDb) return 0
+  const cola = loadLocal<TareaSync[]>(WEB_KEYS.colaSync, [])
+  if (cola.length === 0) return 0
+
+  const restantes: TareaSync[] = []
+  let sincronizadas = 0
+
+  for (const tarea of cola) {
+    try {
+      await ejecutarTareaFirestore(tarea)
+      sincronizadas += 1
+    } catch {
+      restantes.push(tarea)
+    }
+  }
+
+  saveLocal(WEB_KEYS.colaSync, restantes)
+  return sincronizadas
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void procesarColaPendiente()
+  })
+}
+
 function extraerNombreApi(data: ApiDocumentoResponse | null): string | null {
   if (!data) return null
   if (data.nombre && data.nombre.trim()) return data.nombre.trim()
@@ -127,7 +213,7 @@ async function guardarClienteEnCache(
   try {
     await setDoc(doc(firestoreDb, 'clientes', numero), { tipo, numero, nombre })
   } catch {
-    // No interrumpe el flujo si falla el guardado en caché
+    // Si no hay red no bloquea la venta
   }
 }
 
@@ -144,7 +230,7 @@ async function consultarApiWeb(tipo: 'DNI' | 'RUC', numero: string): Promise<str
 
   for (const url of endpoints) {
     try {
-      const res = await fetch(url)
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) })
       if (!res.ok) continue
       const data = (await res.json()) as ApiDocumentoResponse
       const nombre = extraerNombreApi(data)
@@ -171,75 +257,31 @@ async function ensureFirestoreSeed(): Promise<Combustible[]> {
   return snap.docs.map((d) => d.data() as Combustible).sort((a, b) => a.id - b.id)
 }
 
-async function syncVentaToFirestore(venta: Venta, combustibles: Combustible[]): Promise<void> {
-  if (!firestoreDb) return
-  try {
-    await setDoc(doc(firestoreDb, 'ventas', String(venta.id)), venta)
-    const combActualizado = combustibles.find((c) => c.id === venta.combustible_id)
-    if (combActualizado) {
-      await setDoc(doc(firestoreDb, 'combustibles', String(combActualizado.id)), combActualizado)
-    }
-  } catch {
-    // SQLite mantiene la operación local si no hay red
-  }
-}
-
-async function syncContometroToFirestore(contometro: Contometro): Promise<void> {
-  if (!firestoreDb) return
-  try {
-    await setDoc(doc(firestoreDb, 'contometros', String(contometro.id)), contometro)
-  } catch {
-    // SQLite mantiene la operación local si no hay red
-  }
-}
-
-async function syncEstadoToFirestore(estado: EstadoOperativo): Promise<void> {
-  if (!firestoreDb) return
-  try {
-    await setDoc(doc(firestoreDb, 'configuracion', 'estado_operativo'), estado)
-  } catch {
-    // SQLite mantiene la operación local si no hay red
-  }
-}
-
-async function syncCierreTurnoToFirestore(
-  cierre: CierreTurno,
-  estado: EstadoOperativo
-): Promise<void> {
-  if (!firestoreDb) return
-  try {
-    await setDoc(doc(firestoreDb, 'cierres_turno', String(cierre.id)), cierre)
-    await syncEstadoToFirestore(estado)
-  } catch {
-    // SQLite mantiene la operación local si no hay red
-  }
-}
-
-async function syncCierreZToFirestore(cierre: CierreZ, estado: EstadoOperativo): Promise<void> {
-  if (!firestoreDb) return
-  try {
-    await setDoc(doc(firestoreDb, 'cierres_z', String(cierre.id)), cierre)
-    await syncEstadoToFirestore(estado)
-  } catch {
-    // SQLite mantiene la operación local si no hay red
-  }
-}
-
 export const posService = {
   getPlatformMode(): PlatformMode {
     if (isElectronEnv()) return 'desktop'
     return isFirebaseConfigured && firestoreDb ? 'firebase' : 'web-local'
   },
 
+  async sincronizarPendientes(): Promise<number> {
+    return await procesarColaPendiente()
+  },
+
   async login(username: string, password: string): Promise<Usuario | null> {
     if (isElectronEnv() && window.api) {
       return (await window.api.login({ username, password })) as Usuario | null
     }
+
     const cleanUser = username.trim().toLowerCase()
-    const match = DEFAULT_USERS.find(
-      (u) => u.username.toLowerCase() === cleanUser && u.password === password
-    )
+    const match = DEFAULT_USERS.find((u) => u.username.toLowerCase() === cleanUser)
     if (!match) return null
+
+    const [inputHash, expectedHash] = await Promise.all([
+      hashTexto(password),
+      hashTexto(match.password)
+    ])
+    if (inputHash !== expectedHash) return null
+
     return {
       id: match.id,
       username: match.username,
@@ -250,6 +292,7 @@ export const posService = {
 
   async getEstadoOperativo(): Promise<EstadoOperativo> {
     if (isElectronEnv() && window.api) {
+      void procesarColaPendiente()
       return (await window.api.getEstadoOperativo()) as EstadoOperativo
     }
     if (firestoreDb) {
@@ -320,7 +363,11 @@ export const posService = {
     if (isElectronEnv() && window.api) {
       const ventaLocal = (await window.api.registrarVenta(cleanPayload)) as Venta
       const combustiblesActualizados = (await window.api.getCombustibles()) as Combustible[]
-      void syncVentaToFirestore(ventaLocal, combustiblesActualizados)
+      void sincronizarOEncolar({
+        tipo: 'venta',
+        venta: ventaLocal,
+        combustibles: combustiblesActualizados
+      })
       return ventaLocal
     }
 
@@ -399,7 +446,7 @@ export const posService = {
 
     if (isElectronEnv() && window.api) {
       const registroLocal = (await window.api.guardarContometro(cleanPayload)) as Contometro
-      void syncContometroToFirestore(registroLocal)
+      void sincronizarOEncolar({ tipo: 'contometro', contometro: registroLocal })
       return registroLocal
     }
 
@@ -456,7 +503,11 @@ export const posService = {
         cierre: CierreTurno
         estado: EstadoOperativo
       }
-      void syncCierreTurnoToFirestore(resultado.cierre, resultado.estado)
+      void sincronizarOEncolar({
+        tipo: 'cierre_turno',
+        cierre: resultado.cierre,
+        estado: resultado.estado
+      })
       return resultado
     }
 
@@ -554,7 +605,11 @@ export const posService = {
         cierre: CierreZ
         estado: EstadoOperativo
       }
-      void syncCierreZToFirestore(resultado.cierre, resultado.estado)
+      void sincronizarOEncolar({
+        tipo: 'cierre_z',
+        cierre: resultado.cierre,
+        estado: resultado.estado
+      })
       return resultado
     }
 
@@ -630,7 +685,8 @@ export const posService = {
 
   async consultarDocumento(tipo: 'DNI' | 'RUC', numero: string): Promise<string | null> {
     const cleanNum = numero.trim()
-    if (!cleanNum) return null
+    const formatoValido = tipo === 'DNI' ? /^\d{8}$/.test(cleanNum) : /^\d{11}$/.test(cleanNum)
+    if (!formatoValido) return null
 
     if (isElectronEnv() && window.api) {
       const res = (

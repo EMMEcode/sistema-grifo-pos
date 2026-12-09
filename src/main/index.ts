@@ -73,8 +73,11 @@ app.whenReady().then(() => {
   ipcMain.handle('cerrar-dia-z', (_, operador: string) => ejecutarCierreZ(operador))
 
   ipcMain.handle('consultar-dni', async (_, dni: string) => {
+    if (!/^\d{8}$/.test(dni.trim())) return null
     try {
-      const response = await fetch(`https://api.apis.net.pe/v1/dni?numero=${dni}`)
+      const response = await fetch(`https://api.apis.net.pe/v1/dni?numero=${dni.trim()}`, {
+        signal: AbortSignal.timeout(5000)
+      })
       if (!response.ok) return null
       return await response.json()
     } catch {
@@ -83,8 +86,11 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('consultar-ruc', async (_, ruc: string) => {
+    if (!/^\d{11}$/.test(ruc.trim())) return null
     try {
-      const response = await fetch(`https://api.apis.net.pe/v1/ruc?numero=${ruc}`)
+      const response = await fetch(`https://api.apis.net.pe/v1/ruc?numero=${ruc.trim()}`, {
+        signal: AbortSignal.timeout(5000)
+      })
       if (!response.ok) return null
       return await response.json()
     } catch {
