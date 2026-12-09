@@ -1,5 +1,7 @@
-.env
-dist-web
 node_modules
-out
 dist
+dist-web
+out
+.env
+.firebase
+.eslintcache
