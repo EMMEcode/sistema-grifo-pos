@@ -1,7 +1,8 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 
 export interface PosBridgeAPI {
-  login: (pin: string) => Promise<unknown>
+  login: (credenciales: { username: string; password: string }) => Promise<unknown>
+  getEstadoOperativo: () => Promise<unknown>
   getCombustibles: () => Promise<unknown[]>
   getLados: () => Promise<unknown[]>
   registrarVenta: (venta: unknown) => Promise<unknown>
@@ -10,6 +11,10 @@ export interface PosBridgeAPI {
   consultarRUC: (ruc: string) => Promise<{ nombre?: string } | null>
   getContometros: () => Promise<unknown[]>
   guardarContometro: (data: unknown) => Promise<unknown>
+  getCierresTurno: () => Promise<unknown[]>
+  cerrarTurno: (operador: string) => Promise<unknown>
+  getCierresZ: () => Promise<unknown[]>
+  cerrarDiaZ: (operador: string) => Promise<unknown>
 }
 
 declare global {

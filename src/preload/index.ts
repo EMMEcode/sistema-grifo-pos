@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
 const api = {
-  login: (pin: string) => ipcRenderer.invoke('login', pin),
+  login: (credenciales: { username: string; password: string }) =>
+    ipcRenderer.invoke('login', credenciales),
+  getEstadoOperativo: () => ipcRenderer.invoke('get-estado-operativo'),
   getCombustibles: () => ipcRenderer.invoke('get-combustibles'),
   getLados: () => ipcRenderer.invoke('get-lados'),
   registrarVenta: (venta: unknown) => ipcRenderer.invoke('registrar-venta', venta),
@@ -10,7 +12,11 @@ const api = {
   consultarDNI: (dni: string) => ipcRenderer.invoke('consultar-dni', dni),
   consultarRUC: (ruc: string) => ipcRenderer.invoke('consultar-ruc', ruc),
   getContometros: () => ipcRenderer.invoke('get-contometros'),
-  guardarContometro: (data: unknown) => ipcRenderer.invoke('guardar-contometro', data)
+  guardarContometro: (data: unknown) => ipcRenderer.invoke('guardar-contometro', data),
+  getCierresTurno: () => ipcRenderer.invoke('get-cierres-turno'),
+  cerrarTurno: (operador: string) => ipcRenderer.invoke('cerrar-turno', operador),
+  getCierresZ: () => ipcRenderer.invoke('get-cierres-z'),
+  cerrarDiaZ: (operador: string) => ipcRenderer.invoke('cerrar-dia-z', operador)
 }
 
 if (process.contextIsolated) {

@@ -9,16 +9,26 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const pin = ref<string>('')
+const username = ref<string>('')
+const password = ref<string>('')
 const errorMsg = ref<string>('')
 
 const handleLogin = async (): Promise<void> => {
   errorMsg.value = ''
-  const user = await posService.login(pin.value.trim())
-  if (!user) {
-    errorMsg.value = t.value.login.invalidPin
+
+  if (!username.value.trim() || !password.value) {
+    errorMsg.value = t.value.login.requiredFields
     return
   }
+
+  const user = await posService.login(username.value.trim(), password.value)
+  if (!user) {
+    password.value = ''
+    errorMsg.value = t.value.login.invalidCredentials
+    return
+  }
+
+  password.value = ''
   emit('authenticated', user)
 }
 </script>
@@ -28,15 +38,25 @@ const handleLogin = async (): Promise<void> => {
     <h2>{{ t.login.heading }}</h2>
     <p class="subtitle">{{ t.login.subtitle }}</p>
 
-    <form class="login-form" @submit.prevent="handleLogin">
-      <label for="pin-input">{{ t.login.pinLabel }}</label>
+    <form class="login-form" autocomplete="off" @submit.prevent="handleLogin">
+      <label for="user-input">{{ t.login.userLabel }}</label>
       <input
-        id="pin-input"
-        v-model="pin"
-        type="password"
-        maxlength="6"
-        :placeholder="t.login.pinPlaceholder"
+        id="user-input"
+        v-model="username"
+        type="text"
+        autocomplete="username"
+        :placeholder="t.login.userPlaceholder"
       />
+
+      <label for="password-input">{{ t.login.passwordLabel }}</label>
+      <input
+        id="password-input"
+        v-model="password"
+        type="password"
+        autocomplete="current-password"
+        :placeholder="t.login.passwordPlaceholder"
+      />
+
       <p v-if="errorMsg" class="error-text">{{ errorMsg }}</p>
       <button type="submit" class="btn-primary">{{ t.login.submit }}</button>
     </form>

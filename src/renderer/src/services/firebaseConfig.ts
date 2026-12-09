@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app'
-import { getFirestore, Firestore } from 'firebase/firestore'
+import { getFirestore, initializeFirestore, Firestore } from 'firebase/firestore'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? '',
@@ -17,7 +17,13 @@ export const isFirebaseConfigured = Boolean(
 function createFirestore(): Firestore | null {
   if (!isFirebaseConfigured) return null
   const appInstance = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig)
-  return getFirestore(appInstance)
+  try {
+    return initializeFirestore(appInstance, {
+      experimentalForceLongPolling: true
+    })
+  } catch {
+    return getFirestore(appInstance)
+  }
 }
 
 export const firestoreDb: Firestore | null = createFirestore()

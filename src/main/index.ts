@@ -4,21 +4,26 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import {
   initDB,
-  autenticarPorPin,
+  autenticarUsuario,
+  obtenerEstadoOperativo,
   listarCombustibles,
   listarLados,
   registrarVenta,
   listarVentas,
   listarContometros,
   guardarContometro,
+  listarCierresTurno,
+  ejecutarCierreTurno,
+  listarCierresZ,
+  ejecutarCierreZ,
   VentaPayload,
   ContometroPayload
 } from './database/db'
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 780,
+    width: 1240,
+    height: 800,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -52,13 +57,20 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  ipcMain.handle('login', (_, pin: string) => autenticarPorPin(pin))
+  ipcMain.handle('login', (_, credenciales: { username: string; password: string }) =>
+    autenticarUsuario(credenciales.username, credenciales.password)
+  )
+  ipcMain.handle('get-estado-operativo', () => obtenerEstadoOperativo())
   ipcMain.handle('get-combustibles', () => listarCombustibles())
   ipcMain.handle('get-lados', () => listarLados())
   ipcMain.handle('registrar-venta', (_, venta: VentaPayload) => registrarVenta(venta))
   ipcMain.handle('get-ventas', () => listarVentas())
   ipcMain.handle('get-contometros', () => listarContometros())
   ipcMain.handle('guardar-contometro', (_, data: ContometroPayload) => guardarContometro(data))
+  ipcMain.handle('get-cierres-turno', () => listarCierresTurno())
+  ipcMain.handle('cerrar-turno', (_, operador: string) => ejecutarCierreTurno(operador))
+  ipcMain.handle('get-cierres-z', () => listarCierresZ())
+  ipcMain.handle('cerrar-dia-z', (_, operador: string) => ejecutarCierreZ(operador))
 
   ipcMain.handle('consultar-dni', async (_, dni: string) => {
     try {
