@@ -27,6 +27,14 @@ interface CredencialLocal extends Usuario {
   password: string
 }
 
+interface ApiDocumentoResponse {
+  nombre?: string
+  razonSocial?: string
+  nombres?: string
+  apellidoPaterno?: string
+  apellidoMaterno?: string
+}
+
 const DEFAULT_USERS: CredencialLocal[] = [
   { id: 1, username: 'admin', password: 'admin123', nombre: 'Administrador Turno', rol: 'ADMIN' },
   { id: 2, username: 'operador', password: 'grifo123', nombre: 'Operador Isla 1', rol: 'GRIFERO' }
@@ -85,6 +93,69 @@ function saveLocal<T>(key: string, data: T): void {
   localStorage.setItem(key, JSON.stringify(data))
 }
 
+function extraerNombreApi(data: ApiDocumentoResponse | null): string | null {
+  if (!data) return null
+  if (data.nombre && data.nombre.trim()) return data.nombre.trim()
+  if (data.razonSocial && data.razonSocial.trim()) return data.razonSocial.trim()
+  const completo = [data.nombres, data.apellidoPaterno, data.apellidoMaterno]
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+  return completo || null
+}
+
+async function buscarClienteEnCache(numero: string): Promise<string | null> {
+  if (!firestoreDb) return null
+  try {
+    const snap = await getDoc(doc(firestoreDb, 'clientes', numero))
+    if (snap.exists()) {
+      const data = snap.data() as { nombre?: string }
+      return data.nombre ?? null
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+async function guardarClienteEnCache(
+  tipo: 'DNI' | 'RUC',
+  numero: string,
+  nombre: string
+): Promise<void> {
+  if (!firestoreDb || !numero || numero === '-' || !nombre) return
+  try {
+    await setDoc(doc(firestoreDb, 'clientes', numero), { tipo, numero, nombre })
+  } catch {
+    // No interrumpe el flujo si falla el guardado en caché
+  }
+}
+
+async function consultarApiWeb(tipo: 'DNI' | 'RUC', numero: string): Promise<string | null> {
+  const targetUrl =
+    tipo === 'DNI'
+      ? `https://api.apis.net.pe/v1/dni?numero=${numero}`
+      : `https://api.apis.net.pe/v1/ruc?numero=${numero}`
+
+  const endpoints = [
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+    `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`
+  ]
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) continue
+      const data = (await res.json()) as ApiDocumentoResponse
+      const nombre = extraerNombreApi(data)
+      if (nombre) return nombre
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
 async function ensureFirestoreSeed(): Promise<Combustible[]> {
   if (!firestoreDb) return DEFAULT_COMBUSTIBLES
   const snap = await getDocs(collection(firestoreDb, 'combustibles'))
@@ -109,7 +180,7 @@ async function syncVentaToFirestore(venta: Venta, combustibles: Combustible[]): 
       await setDoc(doc(firestoreDb, 'combustibles', String(combActualizado.id)), combActualizado)
     }
   } catch {
-    // Modo offline-first en escritorio
+    // SQLite mantiene la operación local si no hay red
   }
 }
 
@@ -118,7 +189,7 @@ async function syncContometroToFirestore(contometro: Contometro): Promise<void> 
   try {
     await setDoc(doc(firestoreDb, 'contometros', String(contometro.id)), contometro)
   } catch {
-    // Modo offline-first en escritorio
+    // SQLite mantiene la operación local si no hay red
   }
 }
 
@@ -127,7 +198,7 @@ async function syncEstadoToFirestore(estado: EstadoOperativo): Promise<void> {
   try {
     await setDoc(doc(firestoreDb, 'configuracion', 'estado_operativo'), estado)
   } catch {
-    // Modo offline-first en escritorio
+    // SQLite mantiene la operación local si no hay red
   }
 }
 
@@ -140,7 +211,7 @@ async function syncCierreTurnoToFirestore(
     await setDoc(doc(firestoreDb, 'cierres_turno', String(cierre.id)), cierre)
     await syncEstadoToFirestore(estado)
   } catch {
-    // Modo offline-first en escritorio
+    // SQLite mantiene la operación local si no hay red
   }
 }
 
@@ -150,7 +221,7 @@ async function syncCierreZToFirestore(cierre: CierreZ, estado: EstadoOperativo):
     await setDoc(doc(firestoreDb, 'cierres_z', String(cierre.id)), cierre)
     await syncEstadoToFirestore(estado)
   } catch {
-    // Modo offline-first en escritorio
+    // SQLite mantiene la operación local si no hay red
   }
 }
 
@@ -231,6 +302,20 @@ export const posService = {
 
   async registrarVenta(payload: VentaInput): Promise<Venta> {
     const cleanPayload: VentaInput = { ...payload }
+
+    if (
+      (cleanPayload.tipo_doc === 'DNI' || cleanPayload.tipo_doc === 'RUC') &&
+      cleanPayload.nro_doc !== '-' &&
+      cleanPayload.cliente_nombre &&
+      cleanPayload.cliente_nombre !== 'CLIENTES VARIOS' &&
+      cleanPayload.cliente_nombre !== 'WALK-IN CUSTOMER'
+    ) {
+      void guardarClienteEnCache(
+        cleanPayload.tipo_doc,
+        cleanPayload.nro_doc,
+        cleanPayload.cliente_nombre
+      )
+    }
 
     if (isElectronEnv() && window.api) {
       const ventaLocal = (await window.api.registrarVenta(cleanPayload)) as Venta
@@ -544,25 +629,29 @@ export const posService = {
   },
 
   async consultarDocumento(tipo: 'DNI' | 'RUC', numero: string): Promise<string | null> {
+    const cleanNum = numero.trim()
+    if (!cleanNum) return null
+
     if (isElectronEnv() && window.api) {
-      const res =
+      const res = (
         tipo === 'DNI'
-          ? await window.api.consultarDNI(numero)
-          : await window.api.consultarRUC(numero)
-      return res?.nombre ?? null
+          ? await window.api.consultarDNI(cleanNum)
+          : await window.api.consultarRUC(cleanNum)
+      ) as ApiDocumentoResponse | null
+      const nombre = extraerNombreApi(res)
+      if (nombre) void guardarClienteEnCache(tipo, cleanNum, nombre)
+      return nombre
     }
 
-    try {
-      const endpoint =
-        tipo === 'DNI'
-          ? `https://api.apis.net.pe/v1/dni?numero=${numero}`
-          : `https://api.apis.net.pe/v1/ruc?numero=${numero}`
-      const res = await fetch(endpoint)
-      if (!res.ok) return null
-      const data = (await res.json()) as { nombre?: string }
-      return data.nombre ?? null
-    } catch {
-      return null
+    const cacheado = await buscarClienteEnCache(cleanNum)
+    if (cacheado) return cacheado
+
+    const nombreApi = await consultarApiWeb(tipo, cleanNum)
+    if (nombreApi) {
+      void guardarClienteEnCache(tipo, cleanNum, nombreApi)
+      return nombreApi
     }
+
+    return null
   }
 }

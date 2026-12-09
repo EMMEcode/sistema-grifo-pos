@@ -1,4 +1,4 @@
-name: CI-CD Hibrido Firebase y Escritorio
+name: Despliegue Web Firebase
 
 on:
   push:
@@ -7,28 +7,27 @@ on:
     branches: [main]
 
 jobs:
-  calidad-y-despliegue-firebase:
+  verificar-y-desplegar:
     runs-on: ubuntu-latest
     steps:
-      - name: 1. Descargar repositorio
+      - name: Descargar codigo
         uses: actions/checkout@v4
 
-      - name: 2. Configurar Node.js
+      - name: Configurar Node 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: 'npm'
 
-      - name: 3. Instalar dependencias
+      - name: Instalar paquetes
         run: npm ci
 
-      - name: 4. Verificar sintaxis (ESLint)
-        run: npm run lint
+      - name: Revisar ESLint y TypeScript
+        run: |
+          npm run lint
+          npm run typecheck
 
-      - name: 5. Verificar tipos (TypeScript)
-        run: npm run typecheck
-
-      - name: 6. Compilar aplicacion Web con variables Firebase
+      - name: Compilar version web
         env:
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -38,7 +37,7 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
         run: npm run build:web
 
-      - name: 7. Desplegar automaticamente en Firebase Hosting
+      - name: Subir a Firebase Hosting
         if: github.ref == 'refs/heads/main'
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
@@ -46,29 +45,3 @@ jobs:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           channelId: live
           projectId: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-
-  compilar-escritorio-windows:
-    needs: calidad-y-despliegue-firebase
-    if: github.ref == 'refs/heads/main'
-    runs-on: windows-latest
-    steps:
-      - name: Descargar repositorio
-        uses: actions/checkout@v4
-
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Instalar dependencias
-        run: npm ci
-
-      - name: Compilar ejecutable Windows
-        run: npm run build:win
-
-      - name: Publicar instalador Windows
-        uses: actions/upload-artifact@v4
-        with:
-          name: sistema-grifo-desktop-win
-          path: dist/*.exe
