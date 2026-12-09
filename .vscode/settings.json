@@ -9,11 +9,11 @@
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "workbench.colorCustomizations": {
-    "statusBar.background": "#3178C6",
-    "statusBar.noFolderBackground": "#3178C6",
-    "statusBar.debuggingBackground": "#3178C6",
-    "titleBar.activeBackground": "#27609e",
-    "titleBar.inactiveBackground": "#27609e",
+    "statusBar.background": "#4FC08D",
+    "statusBar.noFolderBackground": "#4FC08D",
+    "statusBar.debuggingBackground": "#4FC08D",
+    "titleBar.activeBackground": "#3f9a71",
+    "titleBar.inactiveBackground": "#3f9a71",
     "statusBar.foreground": "#000000",
     "titleBar.activeForeground": "#000000"
   }
