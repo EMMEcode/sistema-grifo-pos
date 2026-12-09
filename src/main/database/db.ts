@@ -425,9 +425,7 @@ export function guardarContometro(data: ContometroPayload): ContometroRow {
 }
 
 export function listarCierresTurno(): CierreTurnoRow[] {
-  return db
-    .prepare('SELECT * FROM cierres_turno ORDER BY id DESC')
-    .all() as CierreTurnoRow[]
+  return db.prepare('SELECT * FROM cierres_turno ORDER BY id DESC').all() as CierreTurnoRow[]
 }
 
 export function ejecutarCierreTurno(operador: string): {
